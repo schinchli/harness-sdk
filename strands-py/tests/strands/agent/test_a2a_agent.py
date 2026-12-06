@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
+import httpx
 import pytest
 from a2a.client import ClientConfig
 from a2a.types import AgentCard, Message, Part, Role, TaskState, TextPart
@@ -136,6 +137,55 @@ async def test_get_agent_card(a2a_agent, mock_agent_card, mock_httpx_client):
 
             assert card == mock_agent_card
             assert a2a_agent._agent_card == mock_agent_card
+
+
+@pytest.mark.asyncio
+async def test_get_agent_card_uses_custom_card_path(mock_agent_card):
+    """The card is requested from agent_card_path, relative to the endpoint."""
+    requested = []
+
+    def handler(request):
+        requested.append(str(request.url))
+        return httpx.Response(200, json=mock_agent_card.model_dump(mode="json", by_alias=True, exclude_none=True))
+
+    client_config = ClientConfig(httpx_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    agent = A2AAgent(
+        "https://example.com", client_config=client_config, agent_card_path="/api/agent_builder/a2a/agent-1.json"
+    )
+
+    card = await agent.get_agent_card()
+
+    assert card.name == "test-agent"
+    assert requested == ["https://example.com/api/agent_builder/a2a/agent-1.json"]
+
+
+@pytest.mark.asyncio
+async def test_get_agent_card_defaults_to_well_known_path(mock_agent_card):
+    """Without agent_card_path the resolver keeps its default location."""
+    requested = []
+
+    def handler(request):
+        requested.append(str(request.url))
+        return httpx.Response(200, json=mock_agent_card.model_dump(mode="json", by_alias=True, exclude_none=True))
+
+    client_config = ClientConfig(httpx_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+
+    await A2AAgent("https://example.com", client_config=client_config).get_agent_card()
+
+    assert requested == ["https://example.com/.well-known/agent-card.json"]
+
+
+@pytest.mark.asyncio
+async def test_get_agent_card_passes_card_path_to_managed_client_resolver(mock_agent_card, mock_httpx_client):
+    """The managed httpx client path also honours agent_card_path."""
+    agent = A2AAgent("https://example.com", agent_card_path="cards/agent.json")
+    with patch("strands.agent.a2a_agent.httpx.AsyncClient", return_value=mock_httpx_client):
+        with patch("strands.agent.a2a_agent.A2ACardResolver") as mock_resolver_class:
+            mock_resolver_class.return_value.get_agent_card = AsyncMock(return_value=mock_agent_card)
+
+            await agent.get_agent_card()
+
+    assert mock_resolver_class.call_args.kwargs["agent_card_path"] == "cards/agent.json"
 
 
 @pytest.mark.asyncio

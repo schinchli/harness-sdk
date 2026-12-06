@@ -53,6 +53,7 @@ class A2AAgent(AgentBase):
         timeout: int = _DEFAULT_TIMEOUT,
         client_config: ClientConfig | None = None,
         a2a_client_factory: ClientFactory | None = None,
+        agent_card_path: str | None = None,
     ):
         """Initialize A2A agent.
 
@@ -66,6 +67,8 @@ class A2AAgent(AgentBase):
                 message sending, enabling authenticated endpoints (SigV4, OAuth, bearer tokens).
                 When providing an ``httpx_client``, you are responsible for configuring its timeout.
             a2a_client_factory: Deprecated. Use ``client_config`` instead.
+            agent_card_path: Path of the agent card, relative to ``endpoint``, for providers that do not
+                serve it at the default ``/.well-known/agent-card.json``.
 
         Raises:
             ValueError: If both ``client_config`` and ``a2a_client_factory`` are provided.
@@ -91,6 +94,7 @@ class A2AAgent(AgentBase):
         self._client_config: ClientConfig | None = client_config
         self._agent_card: AgentCard | None = None
         self._a2a_client_factory: ClientFactory | None = a2a_client_factory
+        self._resolver_options: dict[str, str] = {"agent_card_path": agent_card_path} if agent_card_path else {}
 
     def __call__(
         self,
@@ -206,11 +210,13 @@ class A2AAgent(AgentBase):
             return self._agent_card
 
         if self._client_config is not None and self._client_config.httpx_client is not None:
-            resolver = A2ACardResolver(httpx_client=self._client_config.httpx_client, base_url=self.endpoint)
+            resolver = A2ACardResolver(
+                httpx_client=self._client_config.httpx_client, base_url=self.endpoint, **self._resolver_options
+            )
             self._agent_card = await resolver.get_agent_card()
         else:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
-                resolver = A2ACardResolver(httpx_client=client, base_url=self.endpoint)
+                resolver = A2ACardResolver(httpx_client=client, base_url=self.endpoint, **self._resolver_options)
                 self._agent_card = await resolver.get_agent_card()
 
         # Populate name from card if not set
